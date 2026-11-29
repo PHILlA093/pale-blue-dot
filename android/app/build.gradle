@@ -80,13 +80,41 @@ android {
         //   ④ 白色状态栏带修复:NoActionBarLaunch 补 postSplashScreenTheme →
         //     正式主题深色窗口底 #0A101F(此前一直停在启动主题露白底);
         //   ⑤ 搜索焦点修复(app.js,父 agent 改:结果/关键字/按钮点击后焦点留输入框)。
-        // 27 / 2.5.2 = 接入并**订正** 2027 届模拟卷语料（46 块）
-        //   订正版语料 51,809,689 B / sha256
-        //   7D556CA89F215B26576B7FD998BAE8DFD969E605C4D4D0EEA9402D72531E7D9C（块数 37,714）:
-        //   那 46 块的 ###SRC 由抓取标题改成*文件路径* 模拟题/2027届/<科目>/<卷目录>/正文.txt,
-        //   并删掉块内夹带的构建器备注 49 行;`[图缺失]` 179 处保留。
-        //   APK: 21,117,969 B / sha256 712BB8F5E153DCD9…（本次把 versionCode 从上一版的 18 提到 27;两端 versionName 仍 2.5.2）
-        versionCode 27
+        // 18 / 2.5.2 = 同一版本号的第六次构建(versionName 仍不变):语料修复版(r6)
+        //   ① www\数据库\qg_corpus.txt 换成本轮修好的语料(50,999,547 B /
+        //      sha256 FF40159BDB12CE8FC32CD58A24FF658C26EDDBE452E12831AE1747D8F9EB6A26,
+        //      与桌面版逐字节相同):4,301 处 Word 公式 OLE 位恢复为可检索 LaTeX,
+        //      41,040 处写成「（公式缺失）」,###SRC: 块数 37,668 不变;
+        //   ② 上一版只有版本号变更、注释漏写,此处补齐(APK 名带"修复版_r6_语料修复版")。
+        // 19 / 2.5.2 = 同一版本号的第七次构建(versionName 仍不变):**开屏加交流 QQ 群号**
+    // 20 / 2.5.2 = 同一版本号的第八次构建(versionName 仍不变):**修 CSS 回归 —— 抽屉遮罩(drawerMask)选择器被机械加前缀打坏导致侧栏关不掉；顺手修窄屏顶栏搜索行溢出**
+        //   (由父 agent 侧的脚本 qg_splash_group.py 落到源树,本版只做打包发布)
+        //   ① E:\workspace\穷观手机版\index.html 在"按任意键进入"之后新增一行
+        //      <p class="intro-group">交流 QQ 群：<b>1126399720</b></p>;
+        //   ② css\style.css 末尾追加 .intro-group / .intro-group b,复用既有
+        //      @keyframes introHint,6.1s 渐显(与"按任意键进入"同节奏);
+        //   ③ ⚠ 开屏版权行「© 2026 PHILlA093 · 原创作品 · 保留所有权利」与指纹
+        //      QG-20260920-5e5d5a **一字未动**(打包前已逐行核对);
+        //   ④ 探针 _qa\mobile_fp_probe.js 增一条"开屏真渲染出 1126399720"的断言。
+        // 26 / 2.5.2 = 修复原生安全区单位:WindowInsets 物理像素先除以屏幕 density,
+        // 再作为 CSS px 注入 WebView,避免高密度手机顶栏、知识云和抽屉整体下移。
+        // 27 / 2.5.2 = 接入 2027 届模拟卷语料（46 块）
+        //   ⚠ 2026-10-10 订正后重打（本节为实测记录）：
+        //   ① 语料换成**订正版** 51,809,689 B / sha256
+        //      7D556CA89F215B26576B7FD998BAE8DFD969E605C4D4D0EEA9402D72531E7D9C
+        //      （块数 37,714；= 10-01 版 50,999,547 B + 尾部 46 个「2027 届模拟卷」块，
+        //       那 46 块的 ###SRC 由抓取标题改成*文件路径* `模拟题/2027届/<科目>/<卷目录>/正文.txt`，
+        //       并删掉夹带的构建器备注 49 行；`[图缺失]` 179 处保留）；
+        //   ② 交付：`D:\OneDrive\Desktop\穷观学习\穷观学习_安卓版v2.5.2.apk`
+        //      21,117,969 B / sha256 712bb8f5e153dcd9…（旧件归档 旧版本\…_vc18_旧语料.apk）；
+        //   ③ 已核对：aapt2 badging = com.philia.qiongguan / versionCode 27 / versionName 2.5.2；
+        //      APK 内 `数据库\qg_corpus.txt` 与源树**逐字节一致**（按原始大小 51,809,689 B 认领）、
+        //      `qg_subjects.txt` 2,306,529 B、`指纹.txt` 976 B 同样逐字节一致；sk- 闸门 0 命中。
+        // 28 / 2.5.2 = 2026-11-29 同步桌面修复(版本名不变):
+        //   corpus.js 科目过滤认 模拟题/<届>/<科目>/(五科模拟卷可检索、数学档只留数学模拟卷)、
+        //   train.js 年份主导档"必须优先原样采用原题"、mainbridge.js 顶栏拖动排除搜索结果、
+        //   app.js heavyWriteStyle 尺寸 || 1 兜底。语料不变(7D556CA8…)。
+        versionCode 28
         versionName "2.5.2"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
