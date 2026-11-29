@@ -185,6 +185,43 @@
       对话仅保留在内存中,关闭应用即清空。</p>
     </div>
   </section>
+  <section class="side-sec collapsed" id="vecSec">
+    <div class="sec-head" title="展开 / 收起">
+      <span class="sec-title">🧠 向量检索 · BGE-M3</span>
+      <button class="sec-toggle" type="button" aria-label="展开/收起">▾</button>
+    </div>
+    <div class="sec-body">
+      <div id="vecState" class="vec-state">未启用(仍用关键词检索)</div>
+      <form id="vecForm" autocomplete="off">
+      <label class="nn-label">接口地址
+        <input type="text" id="vecUrl" placeholder="https://api.siliconflow.cn/v1/embeddings" spellcheck="false">
+      </label>
+      <label class="nn-label">API Key(只存本机,与对话 Key 分开)
+        <input type="password" id="vecKey" placeholder="sk-…" autocomplete="off">
+      </label>
+      <label class="nn-label">模型
+        <input type="text" id="vecModel" placeholder="BAAI/bge-m3" spellcheck="false">
+      </label>
+      <label class="nn-label">检索方式
+        <select id="vecMode">
+          <option value="hybrid">混合(关键词 + 语义)</option>
+          <option value="semantic">只用语义</option>
+          <option value="keyword">只用关键词</option>
+        </select>
+      </label>
+      </form>
+      <div class="vec-btns">
+        <button type="button" id="vecToggle">启用 / 停用</button>
+        <button type="button" id="vecTest">测试连接</button>
+        <button type="button" id="vecBuild">建立索引</button>
+        <button type="button" id="vecSave">保存</button>
+        <button type="button" id="vecClear">删除索引</button>
+      </div>
+      <div id="vecMsg" class="vec-msg"></div>
+      <p class="db-note">索引按科目建、存本机 IndexedDB;换模型或知识点增删后要重建。
+      接口经宿主转发(页面直连会被浏览器 CORS 拦),Key 只存本机、不进日志。</p>
+    </div>
+  </section>
 </aside>
 
 <!-- 右侧:知识点详情(选中 / 聚焦时弹出) -->
@@ -262,5 +299,6 @@
 </script>
 <script src="js/app.js"></script>
 <script src="js/mainbridge.js"></script>
+<script src="js/qgvec.js"></script>
 </body>
 </html>

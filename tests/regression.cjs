@@ -700,14 +700,32 @@ test('every subject searches its own archive now: gkLib is open and the request 
 
 test('the desktop host scopes the archive by subject so materials can never mix subjects', () => {
   const host = fs.readFileSync(path.join(root, '桌面版/build/Program.cs'), 'utf8');
-  assert.ok(host.includes('string subjNeed = subjFilter.Length > 0 ? "五科真题/" + subjFilter + "/" : "";'),
-    '五科:素材路径必含该科目录');
+  // 2026-10-13:科目过滤扩到两类档案 —— 五科真题在 五科真题/<科目>/,2027 届模拟卷在 模拟题/<届>/<科目>/。
+  // 旧口径只认前者,物理/化学/生物/英语/语文的模拟卷永远命中不了,数学档却会收到全部科目的模拟卷。
   assert.ok(host.includes('bool subjSkipWuKe = subjFilter.Length == 0;'), '数学:页面不带科目名');
-  assert.ok(host.includes('if (b.IndexOf(subjNeed, StringComparison.Ordinal) < 0) continue;'), '五科:筛掉别的科目');
-  assert.ok(host.includes('else if (subjSkipWuKe && b.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;'),
+  assert.ok(host.includes('b.IndexOf("五科真题/" + subjFilter + "/", StringComparison.Ordinal) >= 0'),
+    '五科:素材路径必含该科目录');
+  assert.ok(host.includes('b.IndexOf("/" + subjFilter + "/", StringComparison.Ordinal) >= 0'),
+    '模拟卷:路径里含该科目录也算命中(旧口径漏掉 2027 届模拟题)');
+  assert.ok(host.includes('if (!subjOk) continue;'), '五科:筛掉别的科目(扫描一)');
+  assert.ok(host.includes('if (!subjOk2) continue;'), '五科:筛掉别的科目(扫描二)');
+  assert.ok(host.includes('if (b.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;'),
     '数学:排除五科档案(否则数学查询会捞到物理/化学片段)');
+  assert.ok(host.includes('&& b.IndexOf("/数学/", StringComparison.Ordinal) < 0) continue;'),
+    '数学:模拟题里只留数学,别把四科模拟卷当数学素材');
   // 实测口径(2026-09-27,语料 49,945,760 B / 37,249 块):五科真题 3,991 块 =
   // 语文 947 + 英语 1,994 + 物理 230 + 化学 393 + 生物 427;数学(subj 为空)命中其余 33,258 块。
+});
+
+test('year-only runs must reuse the archive originals verbatim, not rewrite them', () => {
+  // 2026-10-13:实测用户搜「2026」时,素材(真原卷 536 段/18 份卷)已送进提示词,但模型自己写了
+  // 2026 风格的新题 → 四题全标「来源待核实」。年份主导档必须明确"原样采用,不得改写"。
+  const js = fs.readFileSync(path.join(root, 'js/train.js'), 'utf8');
+  assert.ok(js.includes('硬约束(年份主导档'), '年份主导档要有专门硬约束');
+  assert.ok(js.includes('必须优先原样采用'), '要求原样采用素材原题');
+  assert.ok(js.includes('不得以"自己出得更规范/更贴近高考风格"为由改写'),
+    '堵住"自己写得更规范"这条改写理由');
+  assert.ok(js.includes('if (yearCfg.only) {'), '该约束只在年份主导档生效');
 });
 
 /* ============================================================
@@ -1076,4 +1094,44 @@ test('canMerge:箭头永不并进体(手写分数的"收任意字母"也不例�
   const stack = n => ({ mem: Array.from({ length: n }, () => ({ type: 'z' })), massG: null, div: { on: true } });
   assert.equal(ctx.canMerge(stack(MAXL), { type: 'x' }), false, '到 ' + MAXL + ' 个字母就收不下了');
   assert.equal(ctx.canMerge(stack(MAXL - 1), { type: 'x' }), true, '差一个还能收');
+});
+
+// 2026-11-29:向量检索(qgvec.js)的四个缺陷 —— 在 vm 里配假宿主跑原文件,不联网、不读用户 Key。
+function vecCtx(reply) {
+  const listeners = [];
+  const ls = storage({ qg_emb_cfg_v1: JSON.stringify({ key: 'test-key', enabled: true, mode: 'semantic' }) });
+  const win = {
+    localStorage: ls,
+    CUR_SUBJECT: 'math',
+    chrome: { webview: {
+      addEventListener: (t, f) => listeners.push(f),
+      postMessage: m => setTimeout(() => { const d = reply(m); d._seq = m._seq; listeners.forEach(f => f({ data: d })); }, 0)
+    } },
+    addEventListener() {}
+  };
+  win.window = win;
+  win.MATH_DB = { subject: 'math', subjectName: '高中数学', boards: [], points: [
+    { id: 'a', name: '甲', content: '' }, { id: 'b', name: '乙', content: '' }, { id: 'c', name: '丙', content: '' }] };
+  const ctx = vm.createContext({ console, setTimeout, clearTimeout, Promise, Float32Array, Date, JSON, Math, Object, String, Error,
+    window: win, localStorage: ls, indexedDB: undefined,
+    document: { readyState: 'complete', getElementById: () => null, addEventListener() {} } });
+  vm.runInContext(read('js/qgvec.js'), ctx);
+  return win.QGVEC;
+}
+
+test('vector index build rejects short or mis-sized embedding replies instead of misaligning points', async () => {
+  // 少回一条:旧实现把后面的知识点全部错配成别人的向量
+  const short = vecCtx(m => ({ ok: true, vectors: m.input.slice(1).map(() => [1, 0, 0]) }));
+  await assert.rejects(short.buildIndex(), /返回 2 条,应为 3 条/);
+  // 维度不一致:旧实现会 RangeError 或静默错位
+  const ragged = vecCtx(m => ({ ok: true, vectors: m.input.map((_, i) => i === 1 ? [1, 0] : [1, 0, 0]) }));
+  await assert.rejects(ragged.buildIndex(), /维度/);
+});
+
+test('vector search uses a short timeout and in-flight results are dropped after the search is cleared', () => {
+  const src = read('js/qgvec.js');
+  assert.ok(src.includes('embedBatch([q], SEARCH_TIMEOUT)'), '搜索框单条查询不能等 120s 才退回关键词');
+  assert.ok(src.includes("v.length !== idx.dims"), '查询向量与索引维度不同要失败退回');
+  assert.ok(/vecToggle[\s\S]{0,400}collect\(\)/.test(src), '点"启用"前要先读表单里的 Key');
+  assert.ok(fn(app, 'clearSearch').includes('searchSeq++'), '清除搜索要作废在途的向量检索');
 });

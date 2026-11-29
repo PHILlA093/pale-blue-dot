@@ -51,17 +51,216 @@ namespace KnowledgeNetApp
 {
     internal static class Program
     {
+        /* 托盘化的两个内核名字：单实例互斥 + "把已有窗口叫回来"的自动复位事件 */
+        internal const string SingleMutexName = "Local\\穷观学习_单实例_v1";
+        internal const string ShowEventName = "Local\\穷观学习_唤起_v1";
+        private static Mutex singleMutex;
+
+        /* ===== 直接走 Win32 Shell_NotifyIcon：本机已实测 WinForms 的 NotifyIcon 会"假成功"（Visible=true 但 shell 未注册） ===== */
+        internal const uint NIM_ADD = 0, NIM_MODIFY = 1, NIM_DELETE = 2;
+        internal const uint NIF_MESSAGE = 1, NIF_ICON = 2, NIF_TIP = 4;
+        internal const int TRAY_CALLBACK_MSG = 0x8000 + 0x51;   // WM_APP + 81
+
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        internal struct NOTIFYICONDATA
+        {
+            public int cbSize;
+            public IntPtr hWnd;
+            public uint uID;
+            public uint uFlags;
+            public uint uCallbackMessage;
+            public IntPtr hIcon;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 128)] public string szTip;
+            public uint dwState;
+            public uint dwStateMask;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 256)] public string szInfo;
+            public uint uTimeoutOrVersion;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 64)] public string szInfoTitle;
+            public uint dwInfoFlags;
+            public Guid guidItem;
+            public IntPtr hBalloonIcon;
+        }
+
+        [DllImport("shell32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        internal static extern bool Shell_NotifyIcon(uint dwMessage, ref NOTIFYICONDATA lpData);
+
+        [DllImport("user32.dll")]
+        internal static extern bool IsWindow(IntPtr hWnd);
+
+        private static void HelperMain()
+        {
+            try
+            {
+                Application.EnableVisualStyles();
+                Application.SetCompatibleTextRenderingDefault(false);
+                HelperForm hf = new HelperForm();
+                Application.Run(hf);
+            }
+            catch (Exception ex) { HelperLog("helper-fatal:" + ex); }
+        }
+
+        internal static void HelperLog(string msg)
+        {
+            try
+            {
+                File.AppendAllText(Path.Combine(Path.GetDirectoryName(Application.ExecutablePath), "qg_tray_helper.txt"),
+                    DateTime.Now.ToString("HH:mm:ss") + " " + msg + "\r\n", new UTF8Encoding(false));
+            }
+            catch { }
+            try
+            {
+                File.AppendAllText(@"C:\Users\Public\qg_tray_helper.txt",
+                    DateTime.Now.ToString("HH:mm:ss") + " " + msg + "\r\n", new UTF8Encoding(false));
+            }
+            catch { }
+        }
+
+        internal class HelperForm : Form
+        {
+            private NOTIFYICONDATA nid;
+            private bool added;
+            public HelperForm()
+            {
+                Text = "穷观托盘";
+                ShowInTaskbar = false;
+                WindowState = FormWindowState.Minimized;
+                Load += delegate
+                {
+                    HelperLog("helper form loaded hwnd=" + Handle);
+                    nid = new NOTIFYICONDATA();
+                    nid.cbSize = Marshal.SizeOf(typeof(NOTIFYICONDATA));
+                    nid.hWnd = Handle;
+                    nid.uID = 0x71;
+                    nid.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP;
+                    nid.uCallbackMessage = TRAY_CALLBACK_MSG;
+                    nid.hIcon = new Icon(SystemIcons.Application, 16, 16).Handle;
+                    nid.szTip = "穷观学习（托盘助手测试）";
+                    added = Shell_NotifyIcon(NIM_ADD, ref nid);
+                    HelperLog("helper add ok=" + added + " err=" + Marshal.GetLastWin32Error());
+                    System.Windows.Forms.Timer t = new System.Windows.Forms.Timer();
+                    t.Interval = 12000;
+                    t.Tick += delegate { try { if (added) Shell_NotifyIcon(NIM_DELETE, ref nid); } catch { } HelperLog("helper exit"); Close(); };
+                    t.Start();
+                };
+            }
+            protected override void WndProc(ref Message m)
+            {
+                if (m.Msg == TRAY_CALLBACK_MSG) HelperLog("helper tray-event lo=0x" + (m.LParam.ToInt32() & 0xFFFF).ToString("X4"));
+                base.WndProc(ref m);
+            }
+        }
+
         [DllImport("user32.dll")]
         private static extern bool SetProcessDpiAwarenessContext(IntPtr value);
 
         [STAThread]
         private static void Main()
         {
+            /* 极简托盘模式：与"成功探针"同一形状（不建主窗、不初始化 WebView2）。
+               用于排查主窗路径下 Shell_NotifyIcon 被拒的问题，也可作为正式的低风险托盘宿主。 */
+            string[] earlyArgs = Environment.GetCommandLineArgs();
+            for (int k = 1; k < earlyArgs.Length; k++)
+                if (earlyArgs[k] == "--tray-helper") { HelperMain(); return; }
+            // 自检通道:只验证"向量接口转发"这一条链路,不建窗口、不碰 WebView2。
+            // 为什么需要:页面上直连会撞 CORS,而宿主转发又必须用真 exe 才测得到;
+            // 走 WebView2 会牵出 profile/单实例/调试端口一堆无关变量(实测踩过)。
+            // 参数全部走环境变量(不落盘、不进命令行):QG_EMB_KEY / QG_EMB_MODEL / QG_EMB_URL / QG_EMB_INPUT / QG_EMB_OUT
+            for (int k = 1; k < earlyArgs.Length; k++)
+                if (earlyArgs[k] == "--embtest") { EmbSelfTest(); return; }
             try { SetProcessDpiAwarenessContext(new IntPtr(-4)); } catch { }
             try { SetProcessDpiAwarenessContext(new IntPtr(-2)); } catch { }
             Application.EnableVisualStyles();
             Application.SetCompatibleTextRenderingDefault(false);
+
+            /* 单实例：第二次启动不新开一份，而是把已有那窗唤到前面（托盘化之后这是"再点一次图标"的正路） */
+            bool firstInstance;
+            singleMutex = new Mutex(true, SingleMutexName, out firstInstance);
+            bool trayDiag = false;
+            string[] diagArgs = Environment.GetCommandLineArgs();
+            for (int di = 1; di < diagArgs.Length; di++)
+                if (diagArgs[di] == "--tray-diag") trayDiag = true;
+            if (trayDiag) firstInstance = true;   // 诊断模式：不抢已有实例，只为看托盘
+            // QA 模式：用户在跑正式副本时，测试 exe 不该被单实例互斥挡在门外。
+            // 只有显式设置 QG_QA_INSTANCE 才旁路，正常双击启动完全不受影响。
+            if (!firstInstance && !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("QG_QA_INSTANCE")))
+            {
+                Shared.Log("APP:qa-instance (single-instance bypass)");
+                firstInstance = true;
+            }
+            if (!firstInstance)
+            {
+                try { EventWaitHandle.OpenExisting(ShowEventName).Set(); }
+                catch { }
+                return;
+            }
+
             Application.Run(new MainForm());
+        }
+
+        /* 自检:只跑"向量接口转发"这一条链路(不建窗、不初始化 WebView2)。
+         * 参数全走环境变量 —— 不落盘、不进命令行、不进日志。
+         * 输出:QG_EMB_OUT 指定的文件(UTF-8 无 BOM),内容就是 HandleEmb 的回包 JSON。 */
+        private static void EmbSelfTest()
+        {
+            int code = 0;
+            string result = "";
+            try
+            {
+                string key = Environment.GetEnvironmentVariable("QG_EMB_KEY") ?? "";
+                string model = Environment.GetEnvironmentVariable("QG_EMB_MODEL");
+                string url = Environment.GetEnvironmentVariable("QG_EMB_URL");
+                string input = Environment.GetEnvironmentVariable("QG_EMB_INPUT");
+                var msg = new Dictionary<string, object>();
+                msg["key"] = key;
+                msg["model"] = string.IsNullOrWhiteSpace(model) ? "BAAI/bge-m3" : model;
+                if (!string.IsNullOrWhiteSpace(url)) msg["url"] = url;
+                msg["input"] = new object[] { string.IsNullOrWhiteSpace(input) ? "匀变速直线运动的规律" : input };
+                result = Shared.HandleEmb(msg);
+                // 结果只报"形状",不把整条向量写进输出(1024 个数没有阅读价值)
+                var ser = new System.Web.Script.Serialization.JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                var d = ser.Deserialize<Dictionary<string, object>>(result);
+                var brief = new Dictionary<string, object>();
+                foreach (var kv in d)
+                {
+                    if (kv.Key == "vectors")
+                    {
+                        // 反序列化出来的数组可能是 object[] 或 ArrayList,两种都认
+                        var arr = kv.Value as object[];
+                        if (arr == null && kv.Value is System.Collections.ArrayList)
+                            arr = ((System.Collections.ArrayList)kv.Value).ToArray();
+                        object[] first = null;
+                        if (arr != null && arr.Length > 0)
+                        {
+                            first = arr[0] as object[];
+                            if (first == null && arr[0] is System.Collections.ArrayList)
+                                first = ((System.Collections.ArrayList)arr[0]).ToArray();
+                        }
+                        brief["vectors_count"] = arr == null ? 0 : arr.Length;
+                        brief["first_dims"] = first == null ? 0 : first.Length;
+                    }
+                    else brief[kv.Key] = kv.Value;
+                }
+                // 自证环境变量确实到了进程里(否则"没输出"会被误判成"接口失败")
+                brief["dbg_keylen"] = key.Length;
+                brief["dbg_argline"] = string.Join(" ", Environment.GetCommandLineArgs());
+                result = ser.Serialize(brief);
+            }
+            catch (Exception ex)
+            {
+                code = 1;
+                result = "{\"fatal\":\"" + ex.Message.Replace("\"", "'") + "\"}";
+            }
+            try
+            {
+                string outp = Environment.GetEnvironmentVariable("QG_EMB_OUT");
+                // 固定兜底路径:自检时"没有输出"本身就说明问题,不该再依赖另一个环境变量是否生效。
+                // 放 exe 同目录(而不是 D:\Temp):exe 继承了工作区的沙箱标签,写系统临时目录可能被 ACL 拒。
+                if (string.IsNullOrWhiteSpace(outp))
+                    outp = Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "_emb_result.json");
+                File.WriteAllText(outp, result, new UTF8Encoding(false));
+            }
+            catch { }
+            Environment.Exit(code);
         }
     }
 
@@ -71,6 +270,17 @@ namespace KnowledgeNetApp
         private readonly WebView2 webView;
         private static TrainForm trainWindow;
         private static TrainForm guanlanWindow;   // 观澜无边框独立窗(与训练窗分开管理)
+
+        /* 托盘化：关窗 = 收进通知区继续跑；点托盘图标或再启动一次 exe 都能把它叫回来 */
+        internal static MainForm Current;
+        private NotifyIcon tray;
+        private bool reallyExit;
+        private bool trayTipShown;
+        private EventWaitHandle showEvent;
+        private Program.NOTIFYICONDATA nid;
+        private bool nidAdded;
+        private ContextMenuStrip trayMenu;
+        private Icon trayIconForShell;   // 交给 shell 的必须是独立句柄，且要一直持有
 
         public MainForm()
         {
@@ -84,12 +294,215 @@ namespace KnowledgeNetApp
 
             webView = new WebView2 { Dock = DockStyle.Fill };
             Controls.Add(webView);
-            FormClosing += delegate { Shared.Log("APP:closing"); };
+            Current = this;
+            // 托盘在 Load 里创建：构造器阶段窗口句柄还没建好，NotifyIcon 在部分机器上不会注册
+            FormClosing += OnFormClosing;
             Load += MainForm_Load;
 
             // F11:最大化 / 还原(无边框下等同窗口最大化切换)
             KeyPreview = true;
             KeyDown += OnFormKeyDown;
+        }
+
+        /* ================= 托盘：关窗不退出 ================= */
+
+        /* 托盘诊断：Shared.Log 在本机可能静默不写（§10），关键状态另落一个文件便于定因 */
+        internal static void TrayDiag(string msg)
+        {
+            try
+            {
+                /* 这台机器上 %LOCALAPPDATA%\\穷观学习 自 2026-09-29 起写不进去（日志也是因此停了），所以诊断落到 %TEMP% */
+                string line = DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss") + " pid=" + Process.GetCurrentProcess().Id + " " + msg + "\r\n";
+                string[] dirs = new string[] {
+                    Path.GetTempPath(),
+                    Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                    Path.GetDirectoryName(Application.ExecutablePath)
+                };
+                for (int di2 = 0; di2 < dirs.Length; di2++)
+                {
+                    try { File.AppendAllText(Path.Combine(dirs[di2], "qg_tray_status.txt"), line, new UTF8Encoding(false)); }
+                    catch { }
+                }
+            }
+            catch { }
+        }
+
+        private void BuildTray()
+        {
+            try
+            {
+                tray = new NotifyIcon();
+                /* 托盘图标用 exe 自己嵌的那个穷观图标（= 桌面快捷方式上看到的那个），
+                   取不到才退回代码画的 Shared.MakeIcon()。 */
+                try
+                {
+                    Icon ic = null;
+                    try { ic = Icon.ExtractAssociatedIcon(Application.ExecutablePath); }
+                    catch (Exception e1) { TrayDiag("extract-fail:" + e1.Message); }
+                    if (ic == null) { try { ic = Shared.MakeIcon(); } catch (Exception e2) { TrayDiag("makeicon-fail:" + e2.Message); } }
+                    if (ic == null) { ic = SystemIcons.Application; TrayDiag("fallback:SystemIcons.Application"); }
+                    tray.Icon = ic;
+                    TrayDiag("icon=" + (tray.Icon == null ? "NULL" : (tray.Icon.Width + "x" + tray.Icon.Height)));
+                    if (tray.Icon == null) tray.Icon = Shared.MakeIcon();
+                }
+                catch { try { tray.Icon = Shared.MakeIcon(); } catch { } }
+                tray.Text = "穷观 V2.5.2 · 高中知识词云系统";
+                ContextMenuStrip menu = new ContextMenuStrip();
+                menu.Items.Add("打开穷观学习(&M)", null, delegate { ShowFromTray(); });
+                menu.Items.Add("打开破卷出题(&T)", null,
+                    delegate { try { OpenTrain("https://app.local/train.html"); } catch (Exception exT) { Shared.Log("TRAY-TRAIN-ERR:" + exT.Message); } });
+                menu.Items.Add("打开观澜教学(&G)", null,
+                    delegate { try { OpenTrain("https://app.local/guanlan.html"); } catch (Exception exG) { Shared.Log("TRAY-GL-ERR:" + exG.Message); } });
+                menu.Items.Add(new ToolStripSeparator());
+                menu.Items.Add("退出穷观(&X)", null, delegate { QuitApp(); });
+                tray.ContextMenuStrip = menu;
+                trayMenu = menu;
+                tray.DoubleClick += delegate { ShowFromTray(); };
+                /* 不再用 NotifyIcon 注册（本机实测假成功）；改用原生 API，并把结果写进诊断 */
+                nid = new Program.NOTIFYICONDATA();
+                nid.cbSize = Marshal.SizeOf(typeof(Program.NOTIFYICONDATA));
+                nid.hWnd = Handle;
+                nid.uID = 1;
+                nid.uFlags = Program.NIF_MESSAGE | Program.NIF_ICON | Program.NIF_TIP;
+                nid.uCallbackMessage = Program.TRAY_CALLBACK_MSG;
+                /* 关键：不要把 NotifyIcon.Icon.Handle 直接交给 shell（实测 err=5 拒绝），
+                   改为新建一个独立 16x16 图标并长期持有，避免句柄失效。 */
+                try
+                {
+                    Icon src = tray.Icon != null ? tray.Icon : SystemIcons.Application;
+                    trayIconForShell = new Icon(src, 16, 16);
+                }
+                catch (Exception ei)
+                {
+                    TrayDiag("shell-icon-fallback:" + ei.Message);
+                    trayIconForShell = SystemIcons.Application;
+                }
+                nid.hIcon = trayIconForShell.Handle;
+                TrayDiag("env: sessionId=" + Process.GetCurrentProcess().SessionId + " interactive=" + Environment.UserInteractive + " isWindow=" + Program.IsWindow(Handle) + " sizeOfNid=" + Marshal.SizeOf(typeof(Program.NOTIFYICONDATA)) + " hicon=" + nid.hIcon);
+                bool okAdd = false; int errAdd = 0;
+                for (int vi = 1; vi <= 3; vi++)
+                {
+                    Program.NOTIFYICONDATA v = new Program.NOTIFYICONDATA();
+                    v.cbSize = Marshal.SizeOf(typeof(Program.NOTIFYICONDATA));
+                    v.hWnd = Handle;
+                    v.uFlags = Program.NIF_MESSAGE | Program.NIF_ICON | Program.NIF_TIP;
+                    v.uCallbackMessage = Program.TRAY_CALLBACK_MSG;
+                    if (vi == 1) { v.uID = 1; v.hIcon = trayIconForShell.Handle; v.szTip = Text; }
+                    else if (vi == 2) { v.uID = 0x51; v.hIcon = new Icon(SystemIcons.Application, 16, 16).Handle; v.szTip = "QG probe"; }
+                    else { v.uID = 0x51; v.hIcon = new Icon(SystemIcons.Application, 16, 16).Handle; v.szTip = Text; }
+                    bool okv = Program.Shell_NotifyIcon(Program.NIM_ADD, ref v);
+                    int errv = Marshal.GetLastWin32Error();
+                    TrayDiag("bisect v" + vi + " ok=" + okv + " err=" + errv + " uID=" + v.uID + " tip=" + v.szTip);
+                    if (okv && !okAdd)
+                    {
+                        okAdd = true; errAdd = 0;
+                        nid = v;                    // 记住成功那组，正式保留（不再撤销）
+                        TrayDiag("bisect winner=v" + vi);
+                        break;
+                    }
+                    if (okv) { Program.Shell_NotifyIcon(Program.NIM_DELETE, ref v); }
+                }
+                nidAdded = okAdd;
+                TrayDiag("shell_notify_add ok=" + okAdd + " err=" + errAdd + " hwnd=" + Handle + " hicon=" + nid.hIcon);
+                TrayDiag("visible=" + tray.Visible);
+                Shared.Log("TRAY:ready");
+            }
+            catch (Exception ex) { Shared.Log("TRAY-ERR:" + ex.Message); TrayDiag("FATAL:" + ex); }
+        }
+
+        private void OnFormClosing(object sender, FormClosingEventArgs e)
+        {
+            Shared.Log("APP:closing reason=" + e.CloseReason + " reallyExit=" + reallyExit);
+            if (reallyExit) return;
+            /* 用户关窗（右上角 ✕ / Alt+F4 / 页面里的 ✕）一律收进托盘，不退出 */
+            e.Cancel = true;
+            HideToTray();
+        }
+
+        private void HideToTray()
+        {
+            try
+            {
+                ShowInTaskbar = false;
+                Hide();
+                Shared.Log("TRAY:hide");
+                if (!trayTipShown && tray != null)
+                {
+                    trayTipShown = true;
+                    try
+                    {
+                        tray.BalloonTipTitle = "穷观还在后台运行";
+                        tray.BalloonTipText = "点通知区的图标可以重新打开；要彻底退出请右键它选「退出穷观」。";
+                        tray.ShowBalloonTip(4000);
+                    }
+                    catch { }
+                }
+            }
+            catch (Exception ex) { Shared.Log("TRAY-HIDE-ERR:" + ex.Message); }
+        }
+
+        internal void ShowFromTray()
+        {
+            try
+            {
+                if (InvokeRequired) { BeginInvoke((MethodInvoker)ShowFromTray); return; }
+                ShowInTaskbar = true;
+                Show();
+                if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+                Activate();
+                BringToFront();
+                Shared.Log("TRAY:show");
+            }
+            catch (Exception ex) { Shared.Log("TRAY-SHOW-ERR:" + ex.Message); }
+        }
+
+        private void QuitApp()
+        {
+            Shared.Log("APP:exit");
+            reallyExit = true;
+            try { if (nidAdded) { Program.Shell_NotifyIcon(Program.NIM_DELETE, ref nid); nidAdded = false; } } catch { }
+            try { if (tray != null) { tray.Visible = false; tray.Dispose(); tray = null; } } catch { }
+            try { Application.Exit(); } catch { }
+        }
+
+        /* 第二次启动 exe（例如再双击一次快捷方式）会 Set 这个事件，把窗口叫回来 */
+        private void StartShowListener()
+        {
+            try
+            {
+                showEvent = new EventWaitHandle(false, EventResetMode.AutoReset, Program.ShowEventName);
+                ThreadPool.RegisterWaitForSingleObject(showEvent,
+                    delegate { try { ShowFromTray(); } catch { } }, null, Timeout.Infinite, false);
+                Shared.Log("TRAY:listener");
+            }
+            catch (Exception ex) { Shared.Log("TRAY-LISTEN-ERR:" + ex.Message); }
+        }
+
+        /* 原生托盘图标的鼠标消息（在窗口过程里处理） */
+        protected override void WndProc(ref Message m)
+        {
+            if (m.Msg == Program.TRAY_CALLBACK_MSG)
+            {
+                int ev = m.LParam.ToInt32() & 0xFFFF;
+                try
+                {
+                    if (ev == 0x0203) { TrayDiag("tray:dblclick"); ShowFromTray(); }
+                    else if (ev == 0x0205) { TrayDiag("tray:rclick"); ShowTrayMenu(); }
+                }
+                catch (Exception ex) { TrayDiag("tray-wndproc-err:" + ex.Message); }
+                return;
+            }
+            base.WndProc(ref m);
+        }
+
+        private void ShowTrayMenu()
+        {
+            try
+            {
+                if (trayMenu != null) trayMenu.Show(Cursor.Position);
+                else TrayDiag("tray-menu-null");
+            }
+            catch (Exception ex) { TrayDiag("tray-menu-err:" + ex.Message); }
         }
 
         private void OnFormKeyDown(object sender, KeyEventArgs e)
@@ -114,7 +527,10 @@ namespace KnowledgeNetApp
 
         private async void MainForm_Load(object sender, EventArgs e)
         {
+            BuildTray();   // 必须在 WebView2 初始化之前：实测初始化后 Shell_NotifyIcon 会返回 err=5
             Shared.Log("APP:start");
+            StartShowListener();
+            // 托盘注册改到 Load 的最前面（WebView2 初始化之前，见修复说明）   // 托盘在窗口真正显示后创建（Load 阶段句柄刚建好，个别机器仍不注册）
             try
             {
                 CoreWebView2Environment env = await Shared.EnsureEnv();
@@ -324,7 +740,25 @@ namespace KnowledgeNetApp
 
         private static async Task<CoreWebView2Environment> CreateEnvOnce()
         {
-            env = await CoreWebView2Environment.CreateAsync(null, null);
+            // 调试/自动化通道:只有设置了 QG_WEBVIEW_ARGS 才生效,正常启动完全不受影响。
+            // 为什么需要:WebView2 不认 WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS(实测:设了也不开端口),
+            // 必须把参数塞进 CoreWebView2EnvironmentOptions 才有 --remote-debugging-port。
+            // 用途:无头验证宿主侧新通道(如 kind="emb" 向量转发)时不靠人工点界面。
+            string extra = Environment.GetEnvironmentVariable("QG_WEBVIEW_ARGS");
+            // 同理:QA 用独立 profile,绝不碰用户真实的 穷观学习.exe.WebView2(内含 API Key/笔记)。
+            string prof = Environment.GetEnvironmentVariable("QG_WEBVIEW_PROFILE");
+            string profDir = string.IsNullOrWhiteSpace(prof) ? null : prof;
+            if (!string.IsNullOrWhiteSpace(extra))
+            {
+                var opt = new CoreWebView2EnvironmentOptions();
+                opt.AdditionalBrowserArguments = extra;
+                Log("WEBVIEW2:args " + Trunc(extra, 200));
+                env = await CoreWebView2Environment.CreateAsync(null, profDir, opt);
+            }
+            else
+            {
+                env = await CoreWebView2Environment.CreateAsync(null, profDir);
+            }
             Log("WEBVIEW2:ready " + env.BrowserVersionString);
             return env;
         }
@@ -696,6 +1130,8 @@ namespace KnowledgeNetApp
                     PostAsync(wv, cw, Task.Run(() => HandleWipe(msg)), seq);
                 else if (kind == "webq")
                     PostAsync(wv, cw, Task.Run(() => HandleWebQ(msg)), seq);
+                else if (kind == "emb")
+                    PostAsync(wv, cw, Task.Run(() => HandleEmb(msg)), seq);
                 else if (kind == "wnd")
                     PostAsync(wv, cw, Task.Run(() => HandleWnd(cw, msg)), seq);
                 else if (kind == "note")
@@ -943,6 +1379,133 @@ namespace KnowledgeNetApp
             }
             Log("DS:fail http=" + httpCode + " err=" + Trunc(err, 300));
             return Json(new { kind = "dsResp", ok = false, err = Trunc(err, 500), http = httpCode });
+        }
+
+        /* ---------- 向量检索(embedding 转发) ----------
+         * 为什么必须走宿主:页面源是 https://app.local,JS 直连 embedding 服务会先触发 CORS 预检,
+         * 而这类 API 通常不返回 Access-Control-Allow-Origin → 页面上直连必然被拦(不是密钥问题,是浏览器安全模型)。
+         * 宿主这里只做两件事:① 转发请求 ② 把回包裁成页面需要的 [向量] 数组。
+         * 安全:key 只进请求头、日志永不打印;地址只允许 https,或 http 指向本机(自建 embedding 服务)。
+         * 兼容:回包按 index 排序,保证 vectors[i] 与 input[i] 一一对应(有的服务会乱序返回)。
+         */
+        internal static string HandleEmb(Dictionary<string, object> msg)
+        {
+            string key = msg.ContainsKey("key") ? Convert.ToString(msg["key"]).Trim() : "";
+            if (string.IsNullOrWhiteSpace(key))
+                return Json(new { kind = "embResp", ok = false, err = "NO_KEY" });
+
+            string model = msg.ContainsKey("model") ? Convert.ToString(msg["model"]).Trim() : "BAAI/bge-m3";
+            if (string.IsNullOrWhiteSpace(model)) model = "BAAI/bge-m3";
+
+            string url = msg.ContainsKey("url") ? Convert.ToString(msg["url"]).Trim() : "";
+            if (string.IsNullOrWhiteSpace(url)) url = "https://api.siliconflow.cn/v1/embeddings";
+            Uri u;
+            if (!Uri.TryCreate(url, UriKind.Absolute, out u))
+                return Json(new { kind = "embResp", ok = false, err = "地址格式不对:" + Trunc(url, 120) });
+            bool loopback = u.Host == "127.0.0.1" || u.Host == "localhost" || u.Host == "::1";
+            if (!(u.Scheme == "https" || (u.Scheme == "http" && loopback)))
+                return Json(new { kind = "embResp", ok = false, err = "只允许 https 地址(或 http 指向本机)" });
+
+            var inputs = new List<object>();
+            if (msg.ContainsKey("input"))
+            {
+                var sa = AsArr(msg["input"]);
+                if (sa != null) { foreach (var it in sa) inputs.Add(Convert.ToString(it)); }
+                else inputs.Add(Convert.ToString(msg["input"]));
+            }
+            if (inputs.Count == 0)
+                return Json(new { kind = "embResp", ok = false, err = "NO_INPUT" });
+            if (inputs.Count > 64) inputs = inputs.GetRange(0, 64);   // 单次批量上限,防止误传整库
+
+            var body = new Dictionary<string, object>();
+            body["model"] = model;
+            body["input"] = inputs.ToArray();
+            body["encoding_format"] = "float";
+
+            string payload = new JavaScriptSerializer().Serialize(body);
+            string respContent = "", err = "";
+            int httpCode = 0;
+            var sw = Stopwatch.StartNew();
+            try
+            {
+                Shared.SetTls();
+                var req = (HttpWebRequest)WebRequest.Create(u);
+                req.Method = "POST";
+                req.ContentType = "application/json";
+                req.Accept = "application/json";
+                req.UserAgent = "qiongguan/2.5.2";
+                req.Timeout = 90000;
+                req.ReadWriteTimeout = 90000;
+                req.Headers["Authorization"] = "Bearer " + key;
+                byte[] pb = Encoding.UTF8.GetBytes(payload);
+                req.ContentLength = pb.Length;
+                using (var st = req.GetRequestStream()) st.Write(pb, 0, pb.Length);
+                HttpWebResponse resp = null;
+                try { resp = (HttpWebResponse)req.GetResponse(); }
+                catch (WebException wex)
+                {
+                    if (wex.Response != null)
+                    {
+                        using (var es = wex.Response.GetResponseStream())
+                            if (es != null) using (var rd = new StreamReader(es, Encoding.UTF8)) err = rd.ReadToEnd();
+                        httpCode = (int)((HttpWebResponse)wex.Response).StatusCode;
+                    }
+                    else err = wex.Message;
+                }
+                if (resp != null)
+                {
+                    httpCode = (int)resp.StatusCode;
+                    using (var rd = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        respContent = rd.ReadToEnd();
+                    resp.Close();
+                }
+            }
+            catch (Exception ex) { err = ex.Message; }
+            sw.Stop();
+
+            if (httpCode >= 200 && httpCode < 300 && respContent.Length > 0)
+            {
+                try
+                {
+                    var ser = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
+                    var obj = ser.Deserialize<Dictionary<string, object>>(respContent);
+                    var data = obj != null && obj.ContainsKey("data") ? AsArr(obj["data"]) : null;
+                    if (data == null || data.Length == 0)
+                        return Json(new { kind = "embResp", ok = false, err = "回包里没有 data 数组" });
+                    var pairs = new List<KeyValuePair<int, object>>();
+                    for (int i = 0; i < data.Length; i++)
+                    {
+                        var d = Obj(data[i]);
+                        int idx = i;
+                        if (d.ContainsKey("index")) idx = SafeInt(d["index"], i);
+                        pairs.Add(new KeyValuePair<int, object>(idx, d.ContainsKey("embedding") ? d["embedding"] : null));
+                    }
+                    pairs.Sort(delegate (KeyValuePair<int, object> a, KeyValuePair<int, object> b) { return a.Key.CompareTo(b.Key); });
+                    var vecs = new List<object>();
+                    int dims = 0;
+                    foreach (var kv in pairs)
+                    {
+                        var ea = AsArr(kv.Value);
+                        if (ea == null) { vecs.Add(new object[0]); continue; }
+                        if (dims == 0) dims = ea.Length;
+                        vecs.Add(ea);
+                    }
+                    int tokens = 0;
+                    if (obj.ContainsKey("usage"))
+                    {
+                        var us = Obj(obj["usage"]);
+                        if (us.ContainsKey("total_tokens")) tokens = SafeInt(us["total_tokens"], 0);
+                    }
+                    Log("EMB:ok model=" + model + " n=" + vecs.Count + " dims=" + dims + " tokens=" + tokens + " ms=" + sw.ElapsedMilliseconds);
+                    return Json(new { kind = "embResp", ok = true, model = model, dims = dims, tokens = tokens, vectors = vecs.ToArray() });
+                }
+                catch (Exception ex)
+                {
+                    return Json(new { kind = "embResp", ok = false, err = "向量回包解析失败:" + ex.Message });
+                }
+            }
+            Log("EMB:fail http=" + httpCode + " ms=" + sw.ElapsedMilliseconds + " err=" + Trunc(err, 300));
+            return Json(new { kind = "embResp", ok = false, err = Trunc(err, 500), http = httpCode });
         }
 
         /* ---------- 本机资料库(只读基座 + 科目自动上传区) ---------- */
@@ -1469,7 +2032,9 @@ namespace KnowledgeNetApp
                 lock (CorpusLock) { pool = mergedBlocks != null ? mergedBlocks : new string[0]; }
                 string prefix = srcFilter.Length > 0 ? "###SRC:" + srcFilter + "/" : "";
                 // 科目过滤的两个判据(见上面 subjFilter 的注释):五科要"必含",数学要"必不含"。
-                string subjNeed = subjFilter.Length > 0 ? "五科真题/" + subjFilter + "/" : "";
+                // 科目过滤(2026-10-13 补):五科真题档案在 五科真题/<中文科目>/,2027 届模拟卷在 模拟题/<届>/<中文科目>/。
+                // 旧口径只认前者 → 物理/化学/生物/英语/语文的模拟卷永远不被科目过滤命中,数学档(未指定科目)反而会收到
+                // 全部科目的模拟卷。两条判据合并写在下面两处扫描里,这里只保留"是否按科目过滤"的开关。
                 bool subjSkipWuKe = subjFilter.Length == 0;
                 int needScore = loose ? 1 : 2;                 // loose:放宽到命中 1 词
                 // ---------- 年份意图(「2026」「2026高考题」「2026 函数单调性」)----------
@@ -1536,11 +2101,20 @@ namespace KnowledgeNetApp
                     {
                         string b = pool[i];
                         if (prefix.Length > 0 && !b.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                        if (subjNeed.Length > 0)
+                        if (subjFilter.Length > 0)
                         {
-                            if (b.IndexOf(subjNeed, StringComparison.Ordinal) < 0) continue;
+                            bool subjOk = b.IndexOf("五科真题/" + subjFilter + "/", StringComparison.Ordinal) >= 0
+                                || (b.IndexOf("模拟题/", StringComparison.Ordinal) >= 0
+                                    && b.IndexOf("/" + subjFilter + "/", StringComparison.Ordinal) >= 0);
+                            if (!subjOk) continue;
                         }
-                        else if (subjSkipWuKe && b.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;
+                        else if (subjSkipWuKe)
+                        {
+                            if (b.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;
+                            // 数学档:模拟题里属于数学的留下,其它四科的排除(原来是一刀切全收)
+                            if (b.IndexOf("模拟题/", StringComparison.Ordinal) >= 0
+                                && b.IndexOf("/数学/", StringComparison.Ordinal) < 0) continue;
+                        }
                         string head = limitYear ? BlockHead(b) : null;
                         if (limitYear && !HeadHasYear(head, yearTag)) continue;
                         bool inYear = limitYear && BlockYearOfHead(head) == qYear;
@@ -1637,11 +2211,19 @@ namespace KnowledgeNetApp
                 {
                     string sbj = pool[sj];
                     if (prefix.Length > 0 && !sbj.StartsWith(prefix, StringComparison.Ordinal)) continue;
-                    if (subjNeed.Length > 0)
+                    if (subjFilter.Length > 0)
                     {
-                        if (sbj.IndexOf(subjNeed, StringComparison.Ordinal) < 0) continue;
+                        bool subjOk2 = sbj.IndexOf("五科真题/" + subjFilter + "/", StringComparison.Ordinal) >= 0
+                            || (sbj.IndexOf("模拟题/", StringComparison.Ordinal) >= 0
+                                && sbj.IndexOf("/" + subjFilter + "/", StringComparison.Ordinal) >= 0);
+                        if (!subjOk2) continue;
                     }
-                    else if (subjSkipWuKe && sbj.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;
+                    else if (subjSkipWuKe)
+                    {
+                        if (sbj.IndexOf("五科真题/", StringComparison.Ordinal) >= 0) continue;
+                        if (sbj.IndexOf("模拟题/", StringComparison.Ordinal) >= 0
+                            && sbj.IndexOf("/数学/", StringComparison.Ordinal) < 0) continue;
+                    }
                     subjBlocks++;
                     int sjy = BlockYear(sbj);
                     if (sjy > 0)

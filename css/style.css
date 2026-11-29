@@ -1409,3 +1409,69 @@ html.maxed .winedge { border-radius: 0; }
   letter-spacing: 0.10em;
   color: rgba(255, 255, 255, 0.88);
 }
+
+/* ============================================================
+ * 向量检索(左侧栏「🧠 向量检索 · BGE-M3」)
+ * 与「本机资料库」「观澜」同一套侧栏语言:不用新颜色,只复用既有变量
+ * ============================================================ */
+#vecSec .sec-body input[type="text"],
+#vecSec .sec-body input[type="password"],
+#vecSec .sec-body select {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 3px;
+  padding: 5px 7px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 6px;
+  outline: none;
+}
+#vecSec .sec-body input:focus,
+#vecSec .sec-body select:focus { border-color: var(--accent2); }
+#vecSec .vec-state {
+  font-size: 12px;
+  line-height: 1.6;
+  padding: 5px 8px;
+  margin-bottom: 8px;
+  border-radius: 6px;
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-dim);
+  word-break: break-all;
+}
+#vecSec .vec-state.ok   { color: #8ce99a; background: rgba(105, 219, 124, 0.10); }
+#vecSec .vec-state.warn { color: #ffd43b; background: rgba(255, 212, 59, 0.10); }
+#vecSec .vec-state.bad  { color: #ff9d9d; background: rgba(255, 157, 157, 0.10); }
+#vecSec .vec-btns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0 4px;
+}
+#vecSec .vec-btns button {
+  flex: 1 1 44%;
+  padding: 5px 6px;
+  font-size: 12px;
+  font-family: inherit;
+  color: var(--text);
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
+  cursor: pointer;
+}
+#vecSec .vec-btns button:hover { background: rgba(255, 255, 255, 0.13); }
+#vecSec .vec-btns button:disabled { opacity: 0.45; cursor: default; }
+#vecSec .vec-msg {
+  font-size: 11px;
+  line-height: 1.6;
+  min-height: 14px;
+  margin-top: 4px;
+  color: var(--text-dim);
+  word-break: break-all;
+}
+#vecSec .vec-msg.ok  { color: #8ce99a; }
+#vecSec .vec-msg.bad { color: #ff9d9d; }
+/* 语义分数高亮(向量检索开启时搜索结果右边多一段"语义 0.66") */
+.r-meta .r-sem { color: #8ce99a; font-weight: 600; }

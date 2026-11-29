@@ -159,8 +159,16 @@
     if (!topbar || !hostOk) return;
     var drag = null;
     var IGN = 'button, input, select, a, textarea';
+    // 顶栏里还可能嵌着"浮层控件"(搜索结果下拉 #searchResults、学科菜单 #subjectMenu)。
+    // 它们虽然在 topbar 的 DOM 里,但按下时绝不能被当成"拖窗口"：
+    // 一旦 setPointerCapture,pointerup 会被重定向到顶栏,浏览器据此把 click 派发给顶栏,
+    // 结果行的 click 处理就永远不触发 —— 实测症状是"点搜索结果的条目没反应"。
+    function inInteractive(el) {
+      if (!el || !el.closest) return false;
+      return !!(el.closest(IGN) || el.closest('#searchResults') || el.closest('#subjectMenu'));
+    }
     topbar.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.closest && e.target.closest(IGN)) return;
+      if (inInteractive(e.target)) return;
       // 用屏幕坐标算增量:窗口随手指移动时 clientX 会自变导致抖动
       drag = { sx: e.screenX, sy: e.screenY };
       try { if (topbar.setPointerCapture) topbar.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
@@ -191,7 +199,7 @@
     topbar.addEventListener('pointerup', endDrag);
     topbar.addEventListener('pointercancel', endDrag);
     topbar.addEventListener('dblclick', function (e) {
-      if (e.target && e.target.closest && e.target.closest(IGN)) return;
+      if (inInteractive(e.target)) return;
       wnd('max');
     });
     // 最大化时页面圆角置直角(与宿主 Region 行为一致)

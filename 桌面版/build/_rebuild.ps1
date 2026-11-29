@@ -94,8 +94,12 @@ $fpName = '_' + [string]([char]0x6307 + [char]0x7EB9) + '.txt'
 $fpPath = Join-Path $build $fpName
 if (-not (Test-Path $fpPath)) { Write-Output 'BUILD FAILED: fingerprint resource file missing'; exit 1 }
 $a24 = '/resource:' + $fpPath + ',web.qg.fingerprint.txt'
+# Vector search (2026-10-18): optional BGE-M3 semantic retrieval. The page never calls the
+# embedding API directly -- it asks the host (kind="emb") so the request bypasses CORS.
+# Same generic path-to-name rule, so /js/qgvec.js is served from web.js.qgvec.js.
+$a41 = '/resource:' + (Join-Path $root 'js\qgvec.js') + ',web.js.qgvec.js'
 $src = Join-Path $build 'Program.cs'
-$args = @('/nologo', '/target:winexe', '/optimize+', $a1, '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9, $a10, $a11, $a12, $a13, $a14, $a15, $a16, $a17, $a18, $a19, $a20, $a21, $a22, $a23, $a24, $a26, $a27, $a28, $a29, $a30, $a31, $a32, $a33, $a34, $a35, $a36, $a37, $a38, $a39, $a40, $src)
+$args = @('/nologo', '/target:winexe', '/optimize+', $a1, '/r:System.dll', '/r:System.Core.dll', '/r:System.Drawing.dll', '/r:System.Windows.Forms.dll', '/r:System.Web.Extensions.dll', $a2, $a3, $a4, $a5, $a6, $a7, $a8, $a9, $a10, $a11, $a12, $a13, $a14, $a15, $a16, $a17, $a18, $a19, $a20, $a21, $a22, $a23, $a24, $a26, $a27, $a28, $a29, $a30, $a31, $a32, $a33, $a34, $a35, $a36, $a37, $a38, $a39, $a40, $a41, $src)
 & $csc @args
 if ($LASTEXITCODE -ne 0) { Write-Output ('BUILD FAILED ' + $LASTEXITCODE); exit 1 }
 Copy-Item -Path $tmpOut -Destination $out -Force

@@ -1414,27 +1414,77 @@ var CAM_DROP = 6;
   function doSearch(keepPanel) {
     var q = searchInput.value.trim();
     if (!q) { clearSearch(); return; }
+    // —— 向量检索(可选) ——
+    // 只有页面显式启用、填了 Key、且宿主在(桌面版)时才走这条路。
+    // 任何失败都静默退回关键词:语义接口是"增益",不该成为搜索的单点故障。
+    var vec = window.QGVEC;
+    if (vec && vec.enabled() && vec.mode() !== 'keyword') {
+      var guard = ++searchSeq;
+      var kw = keywordMatches(q);           // 混合模式要用,先算(纯本地,极快)
+      vec.search(q, 40).then(function (hits) {
+        if (guard !== searchSeq) return;    // 用户又搜了新词 → 丢弃这次结果
+        var byId = {};
+        DB.points.forEach(function (p) { byId[p.id] = p; });
+        var sem = (hits || []).map(function (h) { return byId[h.id]; }).filter(Boolean);
+        // 语义分数表:结果列表要按它排序 —— 否则"按向量搜、按重要度排"名不副实
+        var scoreMap = {};
+        (hits || []).forEach(function (h) { if (h && typeof h.score === 'number') scoreMap[h.id] = h.score; });
+        if (vec.mode() === 'semantic') {
+          // 语义命中为空时必须退回关键词:索引没建好、或这条查询在向量空间里太偏,
+          // 都不该让用户看到"一个结果都没有"(关键词至少能给个近似结果)。
+          if (!sem.length) { applySearchMatches(kw, keepPanel, '关键词(语义无命中)'); return; }
+          applySearchMatches(sem, keepPanel, '语义', scoreMap);
+        } else {
+          // 混合:语义命中排前面,关键词命中补后面去重
+          var seen = {};
+          var merged = [];
+          sem.forEach(function (p) { if (!seen[p.id]) { seen[p.id] = 1; merged.push(p); } });
+          kw.forEach(function (p) { if (!seen[p.id]) { seen[p.id] = 1; merged.push(p); } });
+          applySearchMatches(merged, keepPanel, sem.length ? '混合·语义' + sem.length : '混合·仅关键词', scoreMap);
+        }
+      }).catch(function () {
+        if (guard !== searchSeq) return;
+        applySearchMatches(keywordMatches(q), keepPanel, '关键词(向量不可用)');
+      });
+      return;
+    }
+    applySearchMatches(keywordMatches(q), keepPanel, '');
+  }
+
+  var searchSeq = 0;
+
+  function keywordMatches(q) {
     var tokens = tokenize(q);
-    var matches = DB.points.filter(function (p) { return matchPoint(p, tokens); });
+    return DB.points.filter(function (p) { return matchPoint(p, tokens); });
+  }
+
+  function applySearchMatches(matches, keepPanel, note, scoreMap) {
+    matches = matches || [];
     searchMode = true;
     searchSet = {};
     matches.forEach(function (p) { searchSet[p.id] = true; });
-    renderResults(matches, tokens.length);
+    renderResults(matches, 0, scoreMap);
     // 进入搜索态先收起旧的选择(聚焦重排 / 详情卡),避免云层搜索高亮与
     // 详情卡内容不一致;此处 applyVisualState 会以搜索态为准重画。
     if (selectedId && !keepPanel) deselectNode();   // 从关键词标签发起搜索时保留详情面板
     applyVisualState();
     document.getElementById('statBar').textContent =
-      '节点 ' + DB.points.length + ' · 关联 ' + edges.length + ' · 命中 ' + matches.length;
+      '节点 ' + DB.points.length + ' · 关联 ' + edges.length + ' · 命中 ' + matches.length +
+      (note ? ' · ' + note : '');
   }
 
-  function renderResults(matches, tokenCount) {
+  function renderResults(matches, tokenCount, scoreMap) {
     if (!matches.length) {
       searchResultsEl.innerHTML = '<div class="r-count">未找到匹配「' + escapeHtml(searchInput.value.trim()) + '」的知识点</div>';
       searchResultsEl.hidden = false;
       return;
     }
     var sorted = matches.slice().sort(function (a, b) {
+      // 语义检索按余弦分数降序;关键词检索保持原来的"重要度优先"
+      if (scoreMap) {
+        var sa = scoreMap[a.id] || 0, sb = scoreMap[b.id] || 0;
+        if (sb !== sa) return sb - sa;
+      }
       return (b.importance - a.importance) || (b.core - a.core);
     });
     var html = '<ul>';
@@ -1444,7 +1494,9 @@ var CAM_DROP = 6;
       html += '<li data-id="' + escapeHtml(p.id) + '">' +
         '<span class="dot" style="background:' + hexColor(boardColor(p.board)) + '"></span>' +
         '<span class="r-name">' + escapeHtml(p.name) + '</span>' +
-        '<span class="r-meta">' + escapeHtml(boardName(p.board)) + ' · ★' + p.importance + ' · 相关度' + p.core + '</span>' +
+        '<span class="r-meta">' + escapeHtml(boardName(p.board)) + ' · ★' + p.importance + ' · 相关度' + p.core +
+          (scoreMap && typeof scoreMap[p.id] === 'number' ? ' · <b class="r-sem">语义 ' + scoreMap[p.id].toFixed(3) + '</b>' : '') +
+        '</span>' +
         '</li>';
     });
     if (sorted.length > 40) html += '<li class="r-count">仅显示前 40 条,共 ' + sorted.length + ' 条</li>';
@@ -1468,6 +1520,7 @@ var CAM_DROP = 6;
   }
 
   function clearSearch() {
+    searchSeq++;              // 作废在途的向量检索:否则迟到的结果会把刚清掉的搜索面板重新打开
     searchMode = false;
     searchSet = {};
     searchInput.value = '';
