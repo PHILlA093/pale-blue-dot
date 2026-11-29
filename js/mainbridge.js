@@ -165,8 +165,14 @@
     if (!topbar || !hostOk) return;
     var drag = null;
     var IGN = 'button, input, select, a, textarea';
+    // 与桌面版同一修复(2026-10-18):搜索结果下拉、学科菜单在顶栏 DOM 里,按下时若被当成拖窗口,
+    // setPointerCapture 会把 click 派发给顶栏 → 点结果行没反应。
+    function inInteractive(el) {
+      if (!el || !el.closest) return false;
+      return !!(el.closest(IGN) || el.closest('#searchResults') || el.closest('#subjectMenu'));
+    }
     topbar.addEventListener('pointerdown', function (e) {
-      if (e.target && e.target.closest && e.target.closest(IGN)) return;
+      if (inInteractive(e.target)) return;
       // 用屏幕坐标算增量:窗口随手指移动时 clientX 会自变导致抖动
       drag = { sx: e.screenX, sy: e.screenY };
       try { if (topbar.setPointerCapture) topbar.setPointerCapture(e.pointerId); } catch (err) { /* 忽略 */ }
@@ -199,7 +205,7 @@
     topbar.addEventListener('pointerup', endDrag);
     topbar.addEventListener('pointercancel', endDrag);
     topbar.addEventListener('dblclick', function (e) {
-      if (e.target && e.target.closest && e.target.closest(IGN)) return;
+      if (inInteractive(e.target)) return;
       wnd('max');
     });
     // 最大化时页面圆角置直角(与宿主 Region 行为一致)

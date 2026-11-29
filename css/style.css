@@ -1550,7 +1550,7 @@ body { -webkit-tap-highlight-color: transparent; }
      所以把遮罩做成顶栏高度的一条,既是"点遮罩关闭"的落点,
      也顺手提示了关闭方式;向右滑动同样可以关闭(见 app.js)。 */
   html[data-shell="mobile"] #drawerMask { display: none; }
-  html[data-shell="mobile"] html.drawer-open #drawerMask {
+  html[data-shell="mobile"].drawer-open #drawerMask {
     display: block;
     position: fixed;
     left: 0; right: 0; top: 0;
@@ -1560,7 +1560,7 @@ body { -webkit-tap-highlight-color: transparent; }
     backdrop-filter: blur(3px);
     cursor: pointer;
   }
-  html[data-shell="mobile"] html.drawer-open #drawerMask::after {
+  html[data-shell="mobile"].drawer-open #drawerMask::after {
     content: "✕ 点这里关闭侧栏(也可向右滑动)";
     position: absolute;
     left: 50%; top: calc(50% + var(--sat) / 2);

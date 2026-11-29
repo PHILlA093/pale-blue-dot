@@ -842,8 +842,9 @@ var CAM_DROP = 6;
      * aScale = 0 → 四边形退化成一点,光栅化阶段直接丢弃;
      * 恢复可见时写回基准尺寸 outerBase / innerBase,与 shim 的 scale setter
      * (refreshAllNodesDefault 会调 setScalar)共用同一份真值,不会各说各话。 */
-    layerOuter.scale[i] = vis ? rec.outerBase : 0;
-    layerInner.scale[i] = vis ? rec.innerBase : 0;
+    // || 1 兜底与桌面版对齐:基准尺寸缺失时写 undefined 会变成 NaN,该点整个消失
+    layerOuter.scale[i] = vis ? (rec.outerBase || 1) : 0;
+    layerInner.scale[i] = vis ? (rec.innerBase || 1) : 0;
     layerOuter.color[i * 3] = rec.oR; layerOuter.color[i * 3 + 1] = rec.oG; layerOuter.color[i * 3 + 2] = rec.oB;
     // aScale 必须一起标脏:漏掉它,尺寸改动要等下一帧别处再标脏才会上传,
     // 表现为"取消勾选后仍亮着一帧 / 重新勾选后不恢复"

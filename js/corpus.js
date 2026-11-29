@@ -83,6 +83,7 @@
    * 语英物化生六科里的五科按 zt/五科真题/<中文科目>/<年份>年高考<科目>….txt 归档;
    * 数学不在这棵树里(散在 zt/全卷解析、zt/版本2、jyfs、yl、gs),所以"数学"= 排除它。 */
   var WUKE_DIR = '五科真题/';
+  var MOCK_DIR = '模拟题/';
 
   /* 桌面版同期的块数(仅用于"疑似不完整"提示,不参与任何判定逻辑) */
   var EXPECT_BLOCKS = 33255;
@@ -341,10 +342,16 @@
     for (var i = 0; i < (pool ? pool.length : 0); i++) {
       var b = pool[i];
       if (prefix && b.indexOf(prefix) !== 0) continue;
+      // 2027 届模拟卷在 模拟题/<届>/<科目>/(与桌面宿主 2026-10-13 的口径一致):
+      // 旧判据只认 五科真题/,五科的模拟卷永远命中不了,数学档反而收下全部科目的模拟卷。
+      var isMock = b.indexOf(MOCK_DIR) >= 0;
       if (need.length > 0) {
-        if (b.indexOf(need) < 0) continue;            // 五科:必含本科目目录
+        // 五科:必含本科目目录(真题档案或模拟卷)
+        if (b.indexOf(need) < 0 && !(isMock && b.indexOf('/' + subj + '/') >= 0)) continue;
       } else if (b.indexOf(WUKE_DIR) >= 0) {
         continue;                                     // 数学/未指定:排除全部五科块
+      } else if (isMock && b.indexOf('/数学/') < 0) {
+        continue;                                     // 数学/未指定:模拟卷只留数学
       }
       out.push(b);
     }
